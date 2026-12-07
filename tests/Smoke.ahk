@@ -290,12 +290,14 @@ RunTests4() {
     TbAssert("async timeout kills task", timedOutFlag = true && A_TickCount - t0 < 6000)
 
     ; --- download integrity ---
-    TbAssert("signature valid (MS-signed)", VerifySignature(A_WinDir "\explorer.exe", "Microsoft Corporation") = "")
+    sigR := VerifySignature(A_WinDir "\explorer.exe", "Microsoft Corporation")
+    TbAssert("signature valid (MS-signed)" (sigR != "" ? " -> " sigR : ""), sigR = "")
     unsigned := A_Temp "\toolbox_smoke_unsigned.txt"
     Try FileDelete(unsigned)
     FileAppend("abc", unsigned, "UTF-8-RAW")
     TbAssert("signature missing rejected", VerifySignature(unsigned, "Microsoft Corporation") != "")
-    TbAssert("signature wrong signer rejected", InStr(VerifySignature(A_WinDir "\explorer.exe", "Evil Corp"), "someone else"))
+    sigR := VerifySignature(A_WinDir "\explorer.exe", "Evil Corp")
+    TbAssert("signature wrong signer rejected -> " sigR, InStr(sigR, "someone else"))
     Try FileDelete(unsigned)
     sums := "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d  yt-dlp.exe`n"
           . "0000000000000000000000000000000000000000000000000000000000000000  yt-dlp_x86.exe`n"
