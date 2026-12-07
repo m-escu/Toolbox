@@ -259,11 +259,14 @@ ShowTextInEditor(title, text) {
         Run('notepad.exe "' tmpFile '"')
 }
 
-; Write a PS script to a temp file (no BOM — PS chokes on BOM) and return its path
+; Write a PS script to a temp file and return its path. WITH a BOM: Windows
+; PowerShell 5.1 reads a BOM-less .ps1 as ANSI, which garbles every non-ASCII
+; character (accented adapter names, user-profile paths, URLs); 5.1 and 7 both
+; honour the BOM.
 WriteTempPs(name, content) {
     tmpPs := A_Temp "\" name
     Try FileDelete(tmpPs)
-    FileAppend(content, tmpPs, "UTF-8-RAW")
+    FileAppend(content, tmpPs, "UTF-8")
     return tmpPs
 }
 

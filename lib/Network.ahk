@@ -636,8 +636,8 @@ NetSpeedTest() {
 ;   - PS single quotes ' must be DOUBLED inside AHK '...' — better:
 ;     put the quote character in a variable (sq := "'") and
 ;     concatenate, like RunTempPsVisible does. Never stack '''.
-;   - keep PS output ASCII-only: PS 5.1 reads no-BOM .ps1 files
-;     as ANSI, so accented chars in the script would garble.
+;   - temp scripts are written with a BOM, so non-ASCII values (adapter
+;     names, paths) survive; PsQuote() them. Keep script TEXT itself ASCII.
 ; ============================================================
 
 ; --- Show DNS cache (which names did this PC resolve recently?) ---

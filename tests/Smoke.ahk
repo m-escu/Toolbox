@@ -375,6 +375,13 @@ RunTests5() {
     Try FileDelete(favoritesFile)
 }
 
+; Temp scripts must keep non-ASCII text intact (BOM): "Conexión" is 8 chars;
+; read as ANSI it would be 9. Chr() keeps this file's own encoding out of it.
+RunTests6() {
+    out := Trim(PsCapture(['Write-Output (' PsQuote("Conexi" Chr(0xF3) "n") ').Length'], "enc"), " `t`r`n")
+    TbAssert("temp ps script keeps non-ASCII (BOM)", out = "8")
+}
+
 ; An exception inside a test group is a FAIL line, never an error dialog
 ; (a dialog would block CI until the job timeout, and pops up locally).
 RunGroup(fn) {
@@ -390,5 +397,6 @@ RunGroup(RunTests2)
 RunGroup(RunTests3)
 RunGroup(RunTests4)
 RunGroup(RunTests5)
+RunGroup(RunTests6)
 FileAppend(fails = 0 ? "ALL OK" : fails " FAILURES", outFile)
 ExitApp()
