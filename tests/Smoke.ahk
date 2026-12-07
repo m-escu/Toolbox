@@ -312,6 +312,10 @@ RunTests4() {
     TbAssert("catalog accepts valid entry", CatalogEntryError(goodEnt) = "")
     TbAssert("catalog rejects http url", CatalogEntryError(httpEnt) != "")
     TbAssert("catalog rejects .. in direct name", CatalogEntryError(dotsEnt) != "")
+    sumsEnt := Map("name", "T", "suite", "S", "url", "https://github.com/a/b/t.exe", "exes", ["t.exe"], "sha256sums", "https://evil.example/SUMS")
+    TbAssert("catalog rejects sha256sums on foreign host", CatalogEntryError(sumsEnt) != "")
+    sumsEnt["sha256sums"] := "https://github.com/a/b/SHA2-256SUMS"
+    TbAssert("catalog accepts sha256sums on allowed host", CatalogEntryError(sumsEnt) = "")
     tmpJson := A_Temp "\toolbox_smoke_catalog.json"
     Try FileDelete(tmpJson)
     FileAppend('{"tools": [{"name":"T","suite":"S","url":"https://github.com/a/t.exe","exes":["t.exe"],"direct":"t.exe","signer":"X"}'

@@ -417,12 +417,12 @@ NetWakeOnLan() {
         byteList .= "0x" SubStr(hex, (A_Index - 1) * 2 + 1, 2) ", "
     byteList := RTrim(byteList, ", ")
 
-    psCmd := '$bytes = [byte[]](' byteList '); $udp = New-Object System.Net.Sockets.UdpClient; $udp.Connect([System.Net.IPAddress]::Broadcast, 9); $udp.Send($bytes, $bytes.Length); $udp.Close(); Write-Host "Magic packet sent to ' mac '"'
+    psCmd := '$bytes = [byte[]](' byteList '); $udp = New-Object System.Net.Sockets.UdpClient; $udp.Connect([System.Net.IPAddress]::Broadcast, 9); [void]$udp.Send($bytes, $bytes.Length); $udp.Close(); Write-Host "Magic packet sent to ' mac '"; Write-Host ""; Write-Host "Press any key to close."; $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")'
 
     tmpPs := PsWrite([psCmd], "wol")
     try {
+        ; the window itself reports the result (and stays until a key is pressed)
         RunTempPsVisible(tmpPs, "", false, "Wake-on-LAN")
-        Notify("WOL magic packet sent to " mac, 2000)
     } catch as err {
         MsgBox("Failed to send WOL packet:`n" err.Message, "Wake-on-LAN", 48)
     }

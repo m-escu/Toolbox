@@ -185,7 +185,8 @@ SysReduceWorkingSet() {
     psLines := []
     psLines.Push("$sig = '[DllImport(`"psapi.dll`")] public static extern int EmptyWorkingSet(IntPtr h);'")
     psLines.Push('$psapi = Add-Type -MemberDefinition $sig -Name PSAPI -Namespace Win32 -PassThru')
-    psLines.Push("$getAvail = { [math]::Round((Get-Counter `"\Memory\Available MBytes`").CounterSamples.CookedValue/1024, 2) }")
+    ; CIM, not Get-Counter: counter names are localized ("\Memoria\...") and fail off en-US. KB / 1MB = GB.
+    psLines.Push('$getAvail = { [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 2) }')
     psLines.Push('$before = & $getAvail')
     psLines.Push('$trimmed = 0; $skipped = 0')
     psLines.Push('Get-Process | Where-Object { $_.WorkingSet64 -gt 20MB } | ForEach-Object {')

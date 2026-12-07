@@ -63,6 +63,16 @@ IsBareExeName(n) {
     return Type(n) = "String" && !InStr(n, "..") && RegExMatch(n, "iD)^[\w.-]+\.exe$")
 }
 
+; "" when `url` is plain https (no userinfo like host@evil, default port only)
+; on an allowed host, else why not. Used for downloads AND checksum lists.
+CatalogUrlError(url) {
+    if !RegExMatch(url, "iD)^https://([^/?#@:\s]+)(?::443)?(?:[/?#]|$)", &um)
+        return "url is not a plain https URL"
+    if !CatalogHostAllowed(um[1])
+        return "host not allowed: " um[1]
+    return ""
+}
+
 ; "" when the catalog entry (a Map from catalog.json) is acceptable, else why not
 CatalogEntryError(t) {
     if !(t is Map)
@@ -71,11 +81,14 @@ CatalogEntryError(t) {
         if !t.Has(k) || Type(t[k]) != "String" || t[k] = ""
             return "missing " k
     }
-    ; plain https, no userinfo (host@evil), only the default port
-    if !RegExMatch(t["url"], "iD)^https://([^/?#@:\s]+)(?::443)?(?:[/?#]|$)", &um)
-        return "url is not a plain https URL"
-    if !CatalogHostAllowed(um[1])
-        return "host not allowed: " um[1]
+    if (why := CatalogUrlError(t["url"])) != ""
+        return why
+    if t.Has("sha256sums") {
+        if Type(t["sha256sums"]) != "String"
+            return "sha256sums is not a string"
+        if (why := CatalogUrlError(t["sha256sums"])) != ""
+            return "sha256sums: " why
+    }
     if !t.Has("exes") || !(t["exes"] is Array) || t["exes"].Length = 0
         return "exes missing"
     for , e in t["exes"] {
@@ -339,7 +352,10 @@ VerifySha256Sums(path, sumsUrl, fileName) {
     expected := SumFor(sums, fileName)
     if expected = ""
         return "no checksum for " fileName " in the published list"
-    actual := HashFile(path, "SHA256")
+    try
+        actual := HashFile(path, "SHA256")
+    catch as err
+        return "could not hash " fileName ": " err.Message
     if actual != expected
         return "SHA-256 mismatch (got " SubStr(actual, 1, 12) "…, expected " SubStr(expected, 1, 12) "…)"
     return ""
