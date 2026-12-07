@@ -276,6 +276,8 @@ Download(url, dest) {
             req.SetTimeouts(10000, 10000, 30000, 60000)
             req.Option[6] := 0  ; WinHttpRequestOption_EnableRedirects off
             req.Open("GET", cur, false)
+            if (ref := DownloadReferer(cur)) != ""
+                req.SetRequestHeader("Referer", ref)
             req.Send()
             status := req.Status
             if status = 301 || status = 302 || status = 303 || status = 307 || status = 308 {
@@ -301,6 +303,15 @@ Download(url, dest) {
         Try FileDelete(dest)
         throw err
     }
+}
+
+; NirSoft's server drops the connection (no HTTP response) unless the request
+; carries a Referer from its own site: utils/<tool>.zip wants utils/<tool>.html.
+; Verified with curl: no Referer -> connection closed, with it -> 200 + zip.
+DownloadReferer(url) {
+    if RegExMatch(url, "i)^https://www\.nirsoft\.net/utils/([\w-]+)\.zip(?:[?#]|$)", &m)
+        return "https://www.nirsoft.net/utils/" m[1] ".html"
+    return ""
 }
 
 ; Absolute https URL for a redirect `loc` seen while fetching `base`; throws

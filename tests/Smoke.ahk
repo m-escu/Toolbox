@@ -313,6 +313,8 @@ RunTests4() {
     TbAssert("catalog accepts valid entry", CatalogEntryError(goodEnt) = "")
     TbAssert("catalog rejects http url", CatalogEntryError(httpEnt) != "")
     TbAssert("catalog rejects .. in direct name", CatalogEntryError(dotsEnt) != "")
+    TbAssert("nirsoft download gets a Referer", DownloadReferer("https://www.nirsoft.net/utils/cports.zip") = "https://www.nirsoft.net/utils/cports.html")
+    TbAssert("other hosts get no Referer", DownloadReferer("https://download.sysinternals.com/files/Autoruns.zip") = "" && DownloadReferer("https://github.com/a/b/t.exe") = "")
     sumsEnt := Map("name", "T", "suite", "S", "url", "https://github.com/a/b/t.exe", "exes", ["t.exe"], "sha256sums", "https://evil.example/SUMS")
     TbAssert("catalog rejects sha256sums on foreign host", CatalogEntryError(sumsEnt) != "")
     sumsEnt["sha256sums"] := "https://github.com/a/b/SHA2-256SUMS"
