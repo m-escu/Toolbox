@@ -16,21 +16,75 @@ BuildToolCatalog(jsonFile := "") {
     }
     try {
         root := JsonParse(FileRead(jsonFile, "UTF-8"))
-        for , t in root["tools"] {
+        skipped := ""
+        for idx, t in root["tools"] {
+            ; reject entries that could fetch from an unexpected host or write
+            ; outside Tools\ — skipped here, reported once after the loop
+            if (why := CatalogEntryError(t)) != "" {
+                label := "#" idx
+                if t is Map && t.Has("name") && Type(t["name"]) = "String"
+                    label := t["name"]
+                skipped .= (skipped != "" ? "; " : "") label " (" why ")"
+                continue
+            }
             ; optional integrity fields: signer (Authenticode publisher every
             ; binary must be validly signed by), sha256sums (URL of a
-            ; "<sha256>  <file>" list the download must match)
+            ; "<sha256>  <file>" list the download must match). An entry with
+            ; neither is refused unless it is explicitly marked unverified:true
+            ; (then the user is asked before each download).
             info := {name: t["name"], suite: t["suite"], url: t["url"], exes: t["exes"]
                 , direct: t.Has("direct") ? t["direct"] : ""
                 , signer: t.Has("signer") ? t["signer"] : ""
-                , sums: t.Has("sha256sums") ? t["sha256sums"] : ""}
+                , sums: t.Has("sha256sums") ? t["sha256sums"] : ""
+                , unverified: t.Has("unverified") && t["unverified"] = true}
             for , e in info.exes
                 cat[StrLower(e)] := info
         }
+        if skipped != ""
+            Notify("catalog.json: skipped invalid entries — " skipped, 6000)
     } catch as err {
         Notify("catalog.json parse error: " err.Message, 4000)
     }
     return cat
+}
+
+; Hosts a catalog download is allowed to come from
+CatalogHostAllowed(host) {
+    for , h in ["download.sysinternals.com", "www.nirsoft.net", "github.com"
+        , "objects.githubusercontent.com", "release-assets.githubusercontent.com"] {
+        if StrLower(host) = h
+            return true
+    }
+    return false
+}
+
+; A bare file name: no path, no "..", must end in .exe
+IsBareExeName(n) {
+    return Type(n) = "String" && !InStr(n, "..") && RegExMatch(n, "iD)^[\w.-]+\.exe$")
+}
+
+; "" when the catalog entry (a Map from catalog.json) is acceptable, else why not
+CatalogEntryError(t) {
+    if !(t is Map)
+        return "not an object"
+    for , k in ["name", "suite", "url"] {
+        if !t.Has(k) || Type(t[k]) != "String" || t[k] = ""
+            return "missing " k
+    }
+    ; plain https, no userinfo (host@evil), only the default port
+    if !RegExMatch(t["url"], "iD)^https://([^/?#@:\s]+)(?::443)?(?:[/?#]|$)", &um)
+        return "url is not a plain https URL"
+    if !CatalogHostAllowed(um[1])
+        return "host not allowed: " um[1]
+    if !t.Has("exes") || !(t["exes"] is Array) || t["exes"].Length = 0
+        return "exes missing"
+    for , e in t["exes"] {
+        if !IsBareExeName(e)
+            return "bad exe name"
+    }
+    if t.Has("direct") && (Type(t["direct"]) != "String" || (t["direct"] != "" && !IsBareExeName(t["direct"])))
+        return "bad direct name"
+    return ""
 }
 
 ; Minimal JSON parser for catalog.json (objects, arrays, strings).
@@ -192,6 +246,64 @@ HttpGetChangeToken(url) {
     }
 }
 
+; Download `url` to `dest` (AHK v2 has no built-in Download). https only, and
+; redirects are followed by hand so a redirect to http:// is refused. The body
+; is written with ADODB.Stream. Throws an Error on non-200 or empty body; any
+; partial `dest` is deleted before the throw.
+Download(url, dest) {
+    stream := ""
+    try {
+        if !RegExMatch(url, "i)^https://[^/?#\s]+")
+            throw Error("only https URLs are allowed: " url)
+        cur := url
+        loop {
+            if A_Index > 6
+                throw Error("too many redirects")
+            req := ComObject("WinHttp.WinHttpRequest.5.1")
+            req.SetTimeouts(10000, 10000, 30000, 60000)
+            req.Option[6] := 0  ; WinHttpRequestOption_EnableRedirects off
+            req.Open("GET", cur, false)
+            req.Send()
+            status := req.Status
+            if status = 301 || status = 302 || status = 303 || status = 307 || status = 308 {
+                cur := ResolveHttpsRedirect(cur, req.GetResponseHeader("Location"))
+                continue
+            }
+            break
+        }
+        if status != 200
+            throw Error("HTTP " status)
+        stream := ComObject("ADODB.Stream")
+        stream.Type := 1  ; binary
+        stream.Open()
+        stream.Write(req.ResponseBody)
+        if stream.Size = 0
+            throw Error("empty response body")
+        stream.SaveToFile(dest, 2)  ; 2 = overwrite
+        stream.Close()
+        if !FileExist(dest) || FileGetSize(dest) = 0
+            throw Error("empty response body")
+    } catch as err {
+        try stream.Close()
+        Try FileDelete(dest)
+        throw err
+    }
+}
+
+; Absolute https URL for a redirect `loc` seen while fetching `base`; throws
+; for anything that is not https.
+ResolveHttpsRedirect(base, loc) {
+    if loc = ""
+        throw Error("redirect without a Location header")
+    if SubStr(loc, 1, 2) = "//"
+        loc := "https:" loc
+    else if SubStr(loc, 1, 1) = "/" && RegExMatch(base, "i)^https://[^/?#]+", &ob)
+        loc := ob[0] loc
+    if !RegExMatch(loc, "i)^https://[^/?#\s]+")
+        throw Error("refusing non-https redirect: " loc)
+    return loc
+}
+
 ; ---- integrity checks (run BEFORE anything is written into Tools\) ----
 ; Each returns "" when the file passes, else the reason it was rejected.
 
@@ -242,7 +354,12 @@ RegExEscape(s) {
     return RegExReplace(s, "[\\.*?+\[\]{}()^$|]", "\$0")
 }
 
+; Fails closed: an entry with neither a signer nor a sha256sums list can never
+; pass here. (Entries marked unverified:true are accepted only by the explicit
+; user confirmation in DownloadAndInstallTool, which then skips this check.)
 VerifyDownload(path, fileName, info) {
+    if info.sums = "" && info.signer = ""
+        return "no signer or sha256sums configured — cannot verify " fileName
     if info.sums != "" {
         if (err := VerifySha256Sums(path, info.sums, fileName)) != ""
             return err
@@ -254,104 +371,150 @@ VerifyDownload(path, fileName, info) {
     return ""
 }
 
+; ONE dialog naming the files; true only if the user accepts the risk
+ConfirmUnverified(info) {
+    files := info.direct != "" ? info.direct : StrJoin(info.exes, ", ")
+    msg := info.name " has no signature or checksum configured, so this download cannot be verified."
+        . "`n`nFiles that will be installed into Tools\: " files
+        . "`nSource: " info.url
+        . "`n`nInstall it anyway?"
+    return MsgBox(msg, "Toolbox — Unverified download", "YesNo Icon! Default2") = "Yes"
+}
+
 ; Download a catalog tool, install binaries to Tools\, cleanup.
 ; Direct-download entries (info.direct) skip the zip/extract path.
+; `token` receives the remote change token, read BEFORE the download so a file
+; published meanwhile still shows as an update next time.
 ; Returns "" on success, error text on failure.
-DownloadAndInstallTool(exeName, info) {
-    ; Direct single-exe download
-    if info.direct != "" {
-        dst := A_ScriptDir "\Tools\" info.direct
-        if !DirExist(A_ScriptDir "\Tools")
-            DirCreate(A_ScriptDir "\Tools")
-        ; Download next to the target, then swap it in: a failed or partial
-        ; download must not destroy the working copy.
-        part := dst ".download"
-        Try FileDelete(part)
-        try {
-            Download(info.url, part)
-        } catch as err {
+DownloadAndInstallTool(exeName, info, &token := "") {
+    static busy := false
+    if busy
+        return "another install is running"
+    busy := true
+    token := ""
+    toolsDir := A_ScriptDir "\Tools"
+    work := A_Temp "\toolbox_upd_" NewGuid()
+    part := info.direct != "" ? toolsDir "\" info.direct ".download" : ""
+    try {
+        ; Fail closed: no signer/checksum => only an explicitly unverified entry,
+        ; and only after the user says yes
+        accepted := false
+        if info.sums = "" && info.signer = "" {
+            if !info.unverified
+                return "REJECTED — no signer or sha256sums configured for " info.name
+            if !ConfirmUnverified(info)
+                return "cancelled — unverified download not accepted"
+            accepted := true
+        }
+
+        token := HttpGetChangeToken(info.url)
+        if !DirExist(toolsDir)
+            DirCreate(toolsDir)
+
+        ; Direct single-exe download
+        if info.direct != "" {
+            dst := toolsDir "\" info.direct
+            ; Download next to the target, then swap it in: a failed or partial
+            ; download must not destroy the working copy.
             Try FileDelete(part)
+            try {
+                Download(info.url, part)
+            } catch as err {
+                return "download failed: " err.Message
+            }
+            if !FileExist(part) || FileGetSize(part) = 0
+                return "download failed (empty)"
+            if !accepted && (bad := VerifyDownload(part, info.direct, info)) != ""
+                return "REJECTED — " bad
+            try {
+                FileMove(part, dst, 1)
+            } catch as err {
+                return "could not replace " info.direct " (in use?): " err.Message
+            }
+            return ""
+        }
+
+        DirCreate(work)
+        tmpZip := work "\pkg.zip"
+        tmpDir := work "\x"
+        try {
+            Download(info.url, tmpZip)
+        } catch as err {
             return "download failed: " err.Message
         }
-        if !FileExist(part) || FileGetSize(part) = 0 {
-            Try FileDelete(part)
+        if !FileExist(tmpZip)
             return "download failed (empty)"
+
+        ; Extract via PowerShell (handles nested x64 folders)
+        unzipOut := PsCapture(['Expand-Archive -LiteralPath ' PsQuote(tmpZip) ' -DestinationPath ' PsQuote(tmpDir) ' -Force'], "unzip")
+        if !DirExist(tmpDir)
+            return "extract failed" (Trim(unzipOut) != "" ? ": " Trim(unzipOut) : "")
+
+        ; Find each catalog binary (search recursively — NirSoft nests x64)
+        found := []
+        for , want in info.exes {
+            best := ""
+            Loop Files tmpDir "\*.*", "R" {
+                if StrLower(A_LoopFileName) = StrLower(want) {
+                    ; prefer a build inside an x64\ folder when the zip has one
+                    ; (checked on the path INSIDE the zip, not the temp dir)
+                    relPath := StrLower(SubStr(A_LoopFilePath, StrLen(tmpDir) + 2))
+                    if best = "" || InStr(relPath, "x64\")
+                        best := A_LoopFilePath
+                }
+            }
+            if best != ""
+                found.Push({src: best, name: want})
         }
-        if (bad := VerifyDownload(part, info.direct, info)) != "" {
-            Try FileDelete(part)
-            return "REJECTED — " bad
-        }
-        try {
-            FileMove(part, dst, 1)
-        } catch as err {
-            Try FileDelete(part)
-            return "could not replace " info.direct " (in use?): " err.Message
-        }
-        return ""
-    }
+        if found.Length = 0
+            return "no expected binaries found in zip"
 
-    tmpZip := A_Temp "\toolbox_tool.zip"
-    tmpDir := A_Temp "\toolbox_tool"
-    Try FileDelete(tmpZip)
-    Try DirDelete(tmpDir, true)
-
-    try {
-        Download(info.url, tmpZip)
-    } catch as err {
-        return "download failed: " err.Message
-    }
-    if !FileExist(tmpZip)
-        return "download failed (empty)"
-
-    ; Extract via PowerShell (handles nested x64 folders)
-    unzipOut := PsCapture(['Expand-Archive -LiteralPath ' PsQuote(tmpZip) ' -DestinationPath ' PsQuote(tmpDir) ' -Force'], "unzip")
-    if !DirExist(tmpDir)
-        return "extract failed" (Trim(unzipOut) != "" ? ": " Trim(unzipOut) : "")
-
-    ; Find each catalog binary (search recursively — NirSoft nests x64)
-    found := []
-    for , want in info.exes {
-        best := ""
-        Loop Files tmpDir "\*.*", "R" {
-            if StrLower(A_LoopFileName) = StrLower(want) {
-                ; prefer a build inside an x64\ folder when the zip has one
-                ; (checked on the path INSIDE the zip, not the temp dir)
-                relPath := StrLower(SubStr(A_LoopFilePath, StrLen(tmpDir) + 2))
-                if best = "" || InStr(relPath, "x64\")
-                    best := A_LoopFilePath
+        ; Verify every binary BEFORE touching Tools\ — one bad file rejects the
+        ; whole package, so a tampered zip can't leave half its files installed
+        if !accepted {
+            for , f in found {
+                if (bad := VerifyDownload(f.src, f.name, info)) != ""
+                    return "REJECTED " f.name " — " bad
             }
         }
-        if best != ""
-            found.Push({src: best, name: want})
-    }
 
-    ; Verify every binary BEFORE touching Tools\ — one bad file rejects the
-    ; whole package, so a tampered zip can't leave half its files installed
-    for , f in found {
-        if (bad := VerifyDownload(f.src, f.name, info)) != "" {
-            Try FileDelete(tmpZip)
-            Try DirDelete(tmpDir, true)
-            return "REJECTED " f.name " — " bad
+        ; All-or-nothing install: a file being replaced is first moved into the
+        ; work dir; on any failure this run's files are removed and the
+        ; previous ones put back.
+        bakDir := work "\bak"
+        DirCreate(bakDir)
+        placed := []
+        failure := ""
+        for , f in found {
+            dst := toolsDir "\" f.name
+            bak := ""
+            try {
+                if FileExist(dst) {
+                    bak := bakDir "\" f.name
+                    FileMove(dst, bak, 1)
+                }
+                placed.Push({dst: dst, bak: bak})
+                FileCopy(f.src, dst, 1)
+            } catch as err {
+                failure := f.name ": " err.Message
+                break
+            }
         }
-    }
-
-    if !DirExist(A_ScriptDir "\Tools")
-        DirCreate(A_ScriptDir "\Tools")
-    copied := 0
-    for , f in found {
-        try {
-            FileCopy(f.src, A_ScriptDir "\Tools\" f.name, 1)
-            copied++
+        if failure != "" {
+            for , p in placed {
+                Try FileDelete(p.dst)
+                if p.bak != ""
+                    Try FileMove(p.bak, p.dst, 1)
+            }
+            return "install failed, nothing changed (in use?) — " failure
         }
+        return ""
+    } finally {
+        busy := false
+        Try DirDelete(work, true)
+        if part != ""
+            Try FileDelete(part)
     }
-
-    ; Cleanup
-    Try FileDelete(tmpZip)
-    Try DirDelete(tmpDir, true)
-
-    if copied = 0
-        return "no expected binaries found in zip"
-    return ""
 }
 
 ; --- Update tools GUI: checkbox list, versions, "newer available" detection ---
@@ -480,10 +643,10 @@ ToolUpdater() {
             info := toolCatalog[StrLower(exeName)]
             lv.Modify(row, , , , , , "downloading...")
             Sleep(50)
-            err := DownloadAndInstallTool(exeName, info)
+            lm := ""
+            err := DownloadAndInstallTool(exeName, info, &lm)
             if err = "" {
-                ; Record remote timestamp so future opens detect changes
-                lm := HttpGetChangeToken(info.url)
+                ; Record remote timestamp (taken before the download) so future opens detect changes
                 if lm != ""
                     IniWrite(lm, favoritesFile, "ToolUpdates", StrLower(exeName))
                 lv.Modify(row, "-Check", , , GetFileVer(A_ScriptDir "\Tools\" exeName), , "updated (local)")
@@ -580,9 +743,9 @@ ToolBrowseCatalog() {
             primary := info.exes[1]
             lv.Modify(row, , , , , "downloading...")
             Sleep(50)
-            err := DownloadAndInstallTool(primary, info)
+            lm := ""
+            err := DownloadAndInstallTool(primary, info, &lm)
             if err = "" {
-                lm := HttpGetChangeToken(info.url)
                 if lm != ""
                     IniWrite(lm, favoritesFile, "ToolUpdates", StrLower(primary))
                 if RegisterToolInIni(info.name, primary)

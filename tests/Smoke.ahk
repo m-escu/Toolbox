@@ -302,6 +302,24 @@ RunTests4() {
     TbAssert("sums exact name", SumFor(sums, "yt-dlp") = "" && SumFor(sums, "dlp.exe") = "")
     cat4 := BuildToolCatalog(A_ScriptDir "\..\catalog.json")
     TbAssert("catalog integrity fields", cat4["procexp64.exe"].signer = "Microsoft Corporation" && InStr(cat4["yt-dlp.exe"].sums, "SHA2-256SUMS"))
+    TbAssert("catalog unverified flag only on NirSoft", cat4["cports.exe"].unverified && !cat4["procexp64.exe"].unverified && !cat4["yt-dlp.exe"].unverified)
+
+    ; --- fail closed: unconfigured entry refused; catalog validation ---
+    TbAssert("verify refuses unconfigured entry", VerifyDownload(A_WinDir "\explorer.exe", "explorer.exe", {signer: "", sums: "", unverified: true}) != "")
+    goodEnt := Map("name", "T", "suite", "S", "url", "https://download.sysinternals.com/files/T.zip", "exes", ["t.exe"])
+    httpEnt := Map("name", "T", "suite", "S", "url", "http://download.sysinternals.com/files/T.zip", "exes", ["t.exe"])
+    dotsEnt := Map("name", "T", "suite", "S", "url", "https://github.com/a/b/t.exe", "exes", ["t.exe"], "direct", "..\t.exe")
+    TbAssert("catalog accepts valid entry", CatalogEntryError(goodEnt) = "")
+    TbAssert("catalog rejects http url", CatalogEntryError(httpEnt) != "")
+    TbAssert("catalog rejects .. in direct name", CatalogEntryError(dotsEnt) != "")
+    tmpJson := A_Temp "\toolbox_smoke_catalog.json"
+    Try FileDelete(tmpJson)
+    FileAppend('{"tools": [{"name":"T","suite":"S","url":"https://github.com/a/t.exe","exes":["t.exe"],"direct":"t.exe","signer":"X"}'
+        . ',{"name":"B","suite":"S","url":"http://github.com/a/b.exe","exes":["b.exe"]}'
+        . ',{"name":"D","suite":"S","url":"https://github.com/a/d.exe","exes":["d.exe"],"direct":"..\\d.exe"}]}', tmpJson, "UTF-8-RAW")
+    catT := BuildToolCatalog(tmpJson)
+    TbAssert("catalog build skips bad entries, keeps valid", catT.Count = 1 && catT.Has("t.exe"))
+    Try FileDelete(tmpJson)
 }
 
 ; Input hardening (static IP, process names, delays), JSON numbers, admin badge
