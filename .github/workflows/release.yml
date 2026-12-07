@@ -43,6 +43,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Ahk2Exe failed" }
           Copy-Item catalog.json, LICENSE, README.md, CHANGELOG.md, ToolboxFavorites.example.ini dist\\
           Copy-Item icons -Destination dist\\icons -Recurse  # tray icons are loaded from A_ScriptDir\icons
+          Copy-Item ps -Destination dist\\ps -Recurse        # PowerShell tool scripts, loaded from A_ScriptDir\ps
           Compress-Archive -Path dist\\* -DestinationPath "Toolbox-v$env:VER.zip" -Force
 
       - name: Create release
