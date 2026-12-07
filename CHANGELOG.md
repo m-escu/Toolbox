@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 - PowerShell now lives in `ps\*.ps1` (31 plain files) loaded by `PsScript(name, Map(...))`, which injects values as quoted `$Var` lines; no more hand-quoted `psLines.Push()` strings. The release zip ships the `ps\` folder next to the exe; CI parses every script (Windows PowerShell 5.1) and requires ASCII
+- Fix: tools launched from a PowerShell 7 terminal (or the `pwsh` CI runner) failed with "module could not be loaded" — Windows PowerShell 5.1 inherited pwsh's `PSModulePath`; temp scripts now reset it first (this also fixed the 3 signature smoke tests that were failing in CI)
+- Fix: NirSoft downloads need a `Referer` from nirsoft.net (the server closes the connection without it); `Download()` now sends it
 - Fix: temp PowerShell scripts are written with a BOM — Windows PowerShell 5.1 read the BOM-less file as ANSI and garbled accented adapter names, paths and URLs
 - Fix: Reduce working set read free RAM through the English-only `\Memory\Available MBytes` counter (fails on non-English Windows); now uses CIM
 - Fix: Wake-on-LAN window stays open until a key press, no stray `102`, no premature "sent" tooltip
@@ -14,7 +16,7 @@
 - Updater: the signing organisation must match exactly (`O=Microsoft` no longer accepts `O=Microsoft Corporation Ltd`)
 - Fix: the `[admin]` badge is no longer frozen into a saved menu layout — stripped on save/load and re-added only while not elevated (auto-elevate relaunch used to leave stale badges)
 - Subnet scanner rejects octets > 255; Dark menus no longer crash if the uxtheme ordinals are missing; small dead-code cleanups
-- Smoke tests: 105 (static IP validation, delay parsing, process names, JSON numbers, signer match, badge handling)
+- Smoke tests: 123 (static IP validation, delay parsing, process names, JSON numbers, signer match, badge handling)
 - Info tools run in the background (`PsShowAsync` / `RunCaptureAsync`): hotkeys and menus stay responsive, a "Running: … (N s)" tooltip lists active tasks, a 120 s timeout kills the whole process tree
 - Palette: prefix > word-start > substring > initials ranking, recent commands boosted (and listed first when the filter is empty), second column with section · hotkey · [admin]; only one palette at a time
 - Updater integrity: Sysinternals binaries must carry a valid Microsoft Authenticode signature and yt-dlp must match the release's `SHA2-256SUMS` before anything is written to `Tools\` (catalog fields `signer` / `sha256sums`); direct downloads go to a temp file first, so a failed update keeps the working copy

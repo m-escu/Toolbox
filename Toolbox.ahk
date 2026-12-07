@@ -1,7 +1,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #Warn All
-APP_VERSION := "1.2.1"
+APP_VERSION := "1.3.0"
 ; ============================================================
 ; Toolbox.ahk — Sysadmin/IT Power-User Command Launcher
 ;

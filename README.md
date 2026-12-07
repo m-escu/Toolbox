@@ -43,7 +43,9 @@ All hotkeys are remappable in INI `[Settings]` (`HotkeyMenu`, `HotkeyPalette`, `
 2. Optional: Notepad++ at `C:\Program Files\Notepad++\notepad++.exe` (edit `nppPath` otherwise).
 3. Run `Toolbox.ahk` (or the shortcut). Autostart: place a shortcut in `shell:startup`.
 
-> Tested on Windows 10. Windows 11 untested — core commands use standard `netsh` / PowerShell / MMC, so they should work, but no guarantees yet.
+> Tested on Windows 10 and Windows 11 (Windows PowerShell 5.1). Core commands use standard `netsh` / PowerShell / MMC.
+
+The `ps\` folder (PowerShell scripts for the info tools) must stay next to `Toolbox.ahk` / `Toolbox.exe`; the release zip includes it.
 
 ## Elevation
 
@@ -94,7 +96,7 @@ Snippet1=;mail|me@company.com
 
 Tool exe resolution order: `Tools\` subfolder next to the script → WSCC Apps cache → explicit INI path.
 
-**Update tools**: Tools menu → `Update tools`. Shows each INI tool's local file version and checks the download source's `Last-Modified` against the timestamp from its last Toolbox download (`[ToolUpdates]` in the INI) — outdated entries are pre-checked. Updating pulls the official zip (or direct exe for yt-dlp), extracts, copies the binaries into `Tools\`, deletes the rest. Missing tools are pre-checked too, so the same dialog works as a first-run installer.
+**Update tools**: Tools menu → `Update tools`. Shows each INI tool's local file version and checks the download source's `Last-Modified` against the timestamp from its last Toolbox download (`[ToolUpdates]` in the INI) — outdated entries are pre-checked. Updating pulls the official zip (or direct exe for yt-dlp), extracts, copies the binaries into `Tools\`, deletes the rest. Every download is verified before anything is installed: Sysinternals binaries must carry a valid Microsoft Authenticode signature and yt-dlp must match the release's `SHA2-256SUMS`. Entries with neither (the NirSoft tools, marked `unverified` in `catalog.json`) are installed only after you confirm each one. An install is all-or-nothing: on any failure the previous files are put back. Missing tools are pre-checked too, so the same dialog works as a first-run installer.
 
 **Browse catalog**: full list of catalog tools (Sysinternals: Process Explorer/Monitor, Handle, TCPView, Autoruns, RAMMap, AD Explorer; NirSoft: CurrPorts, WifiInfoView, HashMyFiles, PingInfoView, LiveTcpUdpWatch, WNetWatcher, ProduKey, BatteryInfoView, USBDeview, DriverView, IPNetInfo, MACAddressView, NirCmd, OpenedFilesView, ShellExView; plus yt-dlp). Install checked → downloaded + auto-registered as a Tools menu entry. Caveats: Windows Defender may flag NirSoft zips as PUA; "unknown age" until the first Toolbox-side download baselines the timestamp.
 
@@ -102,9 +104,10 @@ Tool exe resolution order: `Tools\` subfolder next to the script → WSCC Apps c
 
 - `Toolbox.ahk` — entry point (directives, module includes, startup)
 - `lib/` — modules: `Config` (globals/INI), `Recent`, `Core` (shared utilities), `Updater` (catalog + downloader), `Files`, `Network`, `System`, `Clipboard`, `Tools` (yt-dlp/handle64), `Palette`, `Menu`
-- `catalog.json` — tool download catalog for the updater (name, suite, URL, binaries to keep)
+- `ps/` — one PowerShell script per tool (`ps\<name>.ps1`), loaded by `PsScript()` in `Core`; values are injected as quoted `$Var` lines. ASCII only; CI parses every file
+- `catalog.json` — tool download catalog for the updater (name, suite, URL, binaries to keep, `signer` / `sha256sums` / `unverified`); entries are validated on load (https, allow-listed hosts, bare `.exe` names)
 - `tests/Smoke.ahk` — smoke tests for pure functions (results in `tests/smoke-results.txt`)
-- `.github/workflows/` — `lint` (syntax check + smoke tests on push), `release` (manual dispatch: tags `APP_VERSION` + creates a GitHub release)
+- `.github/workflows/` — `lint` (syntax check + `ps/*.ps1` parse + smoke tests on push), `release` (manual dispatch: tags `APP_VERSION` + creates a GitHub release)
 - `ToolboxFavorites.ini` — favorites, profiles, settings, snippets (auto-created on first run; **not** tracked — copy `ToolboxFavorites.example.ini` to get started; every section is documented inline there)
 
 ## Development
