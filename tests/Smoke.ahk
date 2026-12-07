@@ -389,6 +389,10 @@ RunTests5() {
 RunTests6() {
     out := Trim(PsCapture(['Write-Output (' PsQuote("Conexi" Chr(0xF3) "n") ').Length'], "enc"), " `t`r`n")
     TbAssert("temp ps script keeps non-ASCII (BOM)", out = "8")
+    ; a polluted inherited PSModulePath (pwsh 7) must not reach the script
+    EnvSet("PSModulePath", "C:\Program Files\PowerShell\7\Modules;" EnvGet("PSModulePath"))
+    mp := Trim(PsCapture(['Write-Output $env:PSModulePath'], "modpath"), " `t`r`n")
+    TbAssert("temp ps script resets PSModulePath -> " mp, InStr(mp, "WindowsPowerShell") && !InStr(mp, "PowerShell\7"))
 }
 
 ; ps\*.ps1 loader: variable injection, quoting, missing file, no dangling names

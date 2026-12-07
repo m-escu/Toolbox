@@ -289,7 +289,12 @@ PsCapture(psLines, name := "ps") {
 PsWrite(psLines, name := "ps") {
     static runCount := 0
     runCount += 1
-    body := ""   ; not "psScript": that is the name of the PsScript() function
+    ; First line of every temp script: reset PSModulePath to the machine value.
+    ; Started from a PowerShell 7 terminal (or the pwsh CI runner), Windows
+    ; PowerShell 5.1 inherits pwsh's module path and tries to load PowerShell 7's
+    ; incompatible Microsoft.PowerShell.Security etc. ("module could not be
+    ; loaded"), so Get-AuthenticodeSignature and friends fail.
+    body := "$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')`n"   ; not "psScript": that is the name of the PsScript() function
     for , line in psLines
         body .= line "`n"
     return WriteTempPs("toolbox_" name runCount ".ps1", body)
