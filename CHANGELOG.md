@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- PowerShell now lives in `ps\*.ps1` (31 plain files) loaded by `PsScript(name, Map(...))`, which injects values as quoted `$Var` lines; no more hand-quoted `psLines.Push()` strings. The release zip ships the `ps\` folder next to the exe; CI parses every script (Windows PowerShell 5.1) and requires ASCII
+- Fix: temp PowerShell scripts are written with a BOM — Windows PowerShell 5.1 read the BOM-less file as ANSI and garbled accented adapter names, paths and URLs
+- Fix: Reduce working set read free RAM through the English-only `\Memory\Available MBytes` counter (fails on non-English Windows); now uses CIM
+- Fix: Wake-on-LAN window stays open until a key press, no stray `102`, no premature "sent" tooltip
+- Updater: unverifiable downloads fail closed (entries need `signer` or `sha256sums`, or `unverified:true` plus a per-download confirmation); `catalog.json` entries are validated (https, allow-listed host, bare `.exe` names; also the `sha256sums` URL); installs are all-or-nothing with rollback
 - Security: static IP / mask / gateway / DNS are validated (`ValidateStaticIp`) before they reach the elevated `netsh` command line — also for saved INI profiles; Kill process validates the image name; yt-dlp rejects URLs containing `"`; SSH `user@host` can't start with `-`
 - Fix: multiple DNS servers in a static IP profile now work (`set dns` + `add dns index=N`; netsh rejects a comma list)
 - Fix: Restart / Shutdown with a typo'd delay ("5s", blank) no longer means "immediately" — it asks again
