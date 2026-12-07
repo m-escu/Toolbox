@@ -322,9 +322,7 @@ ResolveHttpsRedirect(base, loc) {
 
 ; Valid Authenticode signature whose certificate subject names `signer`
 VerifySignature(path, signer) {
-    psLines := ['$s = Get-AuthenticodeSignature -LiteralPath ' PsQuote(path)
-        , 'Write-Output ("{0}|{1}" -f $s.Status, $s.SignerCertificate.Subject)']
-    out := Trim(PsCapture(psLines, "sigcheck"), " `t`r`n")
+    out := Trim(PsCapture(PsScript("auth-signature", Map("Path", path)), "sigcheck"), " `t`r`n")
     if !RegExMatch(out, "^(\w+)\|(.*)$", &m)
         return "signature check failed: " out
     if m[1] != "Valid"
@@ -462,7 +460,7 @@ DownloadAndInstallTool(exeName, info, &token := "") {
             return "download failed (empty)"
 
         ; Extract via PowerShell (handles nested x64 folders)
-        unzipOut := PsCapture(['Expand-Archive -LiteralPath ' PsQuote(tmpZip) ' -DestinationPath ' PsQuote(tmpDir) ' -Force'], "unzip")
+        unzipOut := PsCapture(PsScript("expand-zip", Map("Zip", tmpZip, "Dest", tmpDir)), "unzip")
         if !DirExist(tmpDir)
             return "extract failed" (Trim(unzipOut) != "" ? ": " Trim(unzipOut) : "")
 

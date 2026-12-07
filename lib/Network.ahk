@@ -188,12 +188,7 @@ ApplyDhcp(chosenAdapter) {
     ; Remove the static IPv4 config completely — addresses, the static default
     ; route (else the old gateway lingers next to the DHCP one) and the static
     ; DNS servers — then turn DHCP on. IPv6 (incl. link-local) is left alone.
-    psLines := []
-    psLines.Push('$a = ' PsQuote(chosenAdapter))
-    psLines.Push('Remove-NetIPAddress -InterfaceAlias $a -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue')
-    psLines.Push('Remove-NetRoute -InterfaceAlias $a -DestinationPrefix 0.0.0.0/0 -Confirm:$false -ErrorAction SilentlyContinue')
-    psLines.Push('Set-NetIPInterface -InterfaceAlias $a -AddressFamily IPv4 -Dhcp Enabled')
-    psLines.Push('Set-DnsClientServerAddress -InterfaceAlias $a -ResetServerAddresses')
+    psLines := PsScript("set-dhcp", Map("Adapter", chosenAdapter))
     output := Trim(PsCapture(psLines, "set_dhcp"), " `t`r`n")
 
     MsgBox("Adapter: " chosenAdapter " set to DHCP (address, gateway and DNS)"
@@ -236,23 +231,10 @@ NetPortCheck() {
     ; 3 s, not less: Windows retries the SYN after a RST, so even a refused
     ; port takes ~2.1 s to report. Name lookup is done first so a DNS
     ; failure isn't mislabelled as FILTERED.
-    psLines := []
-    psLines.Push('function Test-Port([string]$h, [int]$p) {')
-    psLines.Push('  try { $ip = [System.Net.Dns]::GetHostAddresses($h) | Select-Object -First 1 }')
-    psLines.Push('  catch { Write-Host ("{0}:{1} - DNS lookup failed" -f $h, $p) -ForegroundColor Red; return }')
-    psLines.Push('  $tcp = New-Object System.Net.Sockets.TcpClient($ip.AddressFamily)')
-    psLines.Push('  $sw = [System.Diagnostics.Stopwatch]::StartNew()')
-    psLines.Push('  try {')
-    psLines.Push('    if ($tcp.ConnectAsync($ip, $p).Wait(3000)) { $s = "OPEN (" + $sw.ElapsedMilliseconds + " ms)"; $c = "Green" }')
-    psLines.Push('    else { $s = "FILTERED (no reply within 3 s)"; $c = "DarkYellow" }')
-    psLines.Push('  } catch { $s = "CLOSED - " + $_.Exception.GetBaseException().Message; $c = "Red" }')
-    psLines.Push('  $tcp.Close()')
-    psLines.Push('  Write-Host ("{0}:{1} - {2}" -f $h, $p, $s) -ForegroundColor $c')
-    psLines.Push('}')
+    targetList := []
     for t in targets
-        psLines.Push('Test-Port ' PsQuote(t.ip) ' ' t.port)
-    psLines.Push('Write-Host ""; Write-Host "Done. Press any key to close."; $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")')
-
+        targetList.Push(t.ip ":" t.port)
+    psLines := PsScript("port-check", Map("Targets", targetList))
     tmpPs := PsWrite(psLines, "portcheck")
     try {
         RunTempPsVisible(tmpPs, "", false, "Port Check")
@@ -405,21 +387,8 @@ NetWakeOnLan() {
     }
     AddFavorite(mac, "MacFavorites")  ; only valid MACs, in one normalized form
 
-    ; Build magic packet hex: 6 bytes FF + 16x MAC (colons stripped — hex pairs!)
-    macHex := StrReplace(mac, ":")
-    hex := "FFFFFFFFFFFF"
-    loop 16
-        hex .= macHex
-
-    ; Build PowerShell to send UDP broadcast to port 9
-    byteList := ""
-    loop 102
-        byteList .= "0x" SubStr(hex, (A_Index - 1) * 2 + 1, 2) ", "
-    byteList := RTrim(byteList, ", ")
-
-    psCmd := '$bytes = [byte[]](' byteList '); $udp = New-Object System.Net.Sockets.UdpClient; $udp.Connect([System.Net.IPAddress]::Broadcast, 9); [void]$udp.Send($bytes, $bytes.Length); $udp.Close(); Write-Host "Magic packet sent to ' mac '"; Write-Host ""; Write-Host "Press any key to close."; $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")'
-
-    tmpPs := PsWrite([psCmd], "wol")
+    ; ps\wake-on-lan.ps1 builds the packet: 6 x FF + 16 x MAC, UDP broadcast, port 9
+    tmpPs := PsWrite(PsScript("wake-on-lan", Map("Mac", mac)), "wol")
     try {
         ; the window itself reports the result (and stays until a key is pressed)
         RunTempPsVisible(tmpPs, "", false, "Wake-on-LAN")
@@ -458,31 +427,7 @@ NetIpScanner() {
         return
     }
 
-    psLines := []
-    psLines.Push('$subnet = "' subnet '"')
-    psLines.Push('$results = foreach ($i in 1..254) {')
-    psLines.Push('    $ip = "$subnet.$i"')
-    psLines.Push('    $p = New-Object System.Net.NetworkInformation.Ping')
-    psLines.Push('    @{ IP = $ip; Task = $p.SendPingAsync($ip, 600) }')
-    psLines.Push('}')
-    psLines.Push('Write-Host "Pinging $subnet.1-254, waiting for replies..." -ForegroundColor Cyan')
-    psLines.Push('$alive = @()')
-    psLines.Push('foreach ($r in $results) {')
-    psLines.Push('    try {')
-    psLines.Push('        if ($r.Task.Result.Status -eq "Success") {')
-    psLines.Push('            $hostName = ""')
-    psLines.Push('            try { $hostName = [System.Net.Dns]::GetHostEntry($r.IP).HostName } catch {}')
-    psLines.Push('            $line = $r.IP')
-    psLines.Push('            if ($hostName) { $line += "  $hostName" }')
-    psLines.Push('            Write-Host $line -ForegroundColor Green')
-    psLines.Push('            $alive += $line')
-    psLines.Push('        }')
-    psLines.Push('    } catch {}')
-    psLines.Push('}')
-    psLines.Push('Write-Host ""')
-    psLines.Push('Write-Host ("Done. {0} host(s) responded." -f $alive.Count) -ForegroundColor Cyan')
-    psLines.Push('Write-Host "Press any key to close..."')
-    psLines.Push('$null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")')
+    psLines := PsScript("ip-scan", Map("Subnet", subnet))
     tmpPs := PsWrite(psLines, "scan")
     RunTempPsVisible(tmpPs, "", false, "Subnet Scanner")
 }
@@ -550,105 +495,26 @@ ApplyDnsPreset(adapter, preset) {
 
 ; --- Internet speed test: Cloudflare primary, OVH/httpbin fallbacks, dynamic sizes ---
 NetSpeedTest() {
-    psLines := []
-    psLines.Push('$ProgressPreference = "SilentlyContinue"')
-    psLines.Push('$ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Toolbox/1.0"')
-    psLines.Push('Write-Host "=== Internet Speed Test ===" -ForegroundColor Cyan')
-    psLines.Push('try {')
-    psLines.Push('  $meta = Invoke-RestMethod "https://ipinfo.io/json" -TimeoutSec 8')
-    psLines.Push('  Write-Host ("ISP:      {0}" -f $meta.org)')
-    psLines.Push('  Write-Host ("Your IP:  {0}" -f $meta.ip)')
-    psLines.Push('} catch { Write-Host $_.Exception.Message }')
-    psLines.Push('')
-    psLines.Push('Write-Host "`nLatency (ping 1.1.1.1)..." -ForegroundColor Cyan')
-    psLines.Push('try {')
-    psLines.Push('  $p = Test-Connection 1.1.1.1 -Count 4 -ErrorAction Stop')
-    psLines.Push('  $avg = ($p | Measure-Object -Property ResponseTime -Average).Average')
-    psLines.Push('  Write-Host ("  avg {0:N0} ms over 4 pings" -f $avg)')
-    psLines.Push('} catch { Write-Host "  ping failed" -ForegroundColor DarkYellow }')
-    psLines.Push('')
-    psLines.Push('$wc = New-Object System.Net.WebClient')
-    psLines.Push('$wc.Headers.Add("User-Agent", $ua)')
-    psLines.Push('function Test-Download([long]$bytes, [long]$mirrorBytes, [string]$cfUrl, [string]$mirrorUrl) {')
-    psLines.Push('  $sw = [System.Diagnostics.Stopwatch]::StartNew()')
-    psLines.Push('  try { $null = $wc.DownloadData($cfUrl); return @{ Secs = $sw.Elapsed.TotalSeconds; Src = "Cloudflare"; Bytes = $bytes } }')
-    psLines.Push('  catch {')
-    psLines.Push('    try {')
-    psLines.Push('      $sw.Restart()')
-    psLines.Push('      $null = $wc.DownloadData($mirrorUrl)')
-    psLines.Push('      return @{ Secs = $sw.Elapsed.TotalSeconds; Src = "OVH mirror"; Bytes = $mirrorBytes }')
-    psLines.Push('    } catch { return $null }')
-    psLines.Push('  }')
-    psLines.Push('}')
-    psLines.Push('')
-    psLines.Push('Write-Host "`nDownload probe..." -ForegroundColor Cyan')
-    psLines.Push('$probe = Test-Download 5000000 10000000 "https://speed.cloudflare.com/__down?bytes=5000000" "https://proof.ovh.net/files/10Mb.dat"')
-    psLines.Push('if (-not $probe) { Write-Host "  download failed on all mirrors" -ForegroundColor DarkYellow }')
-    psLines.Push('else {')
-    psLines.Push('  $mbps = $probe.Bytes*8/1000000/$probe.Secs')
-    psLines.Push('  Write-Host ("  probe: {0:N0} Mbps" -f $mbps)')
-    psLines.Push('  # OVH mirror only has 1/10/100 Mb files - snap the tier')
-    psLines.Push('  $dlBytes = if ($mbps -ge 30) { 100000000 } elseif ($mbps -ge 8) { 10000000 } else { 1000000 }')
-    psLines.Push('  Write-Host ("Download test ({0:N0} MB)..." -f ($dlBytes/1000000)) -ForegroundColor Cyan')
-    psLines.Push('  $r = Test-Download $dlBytes $dlBytes ("https://speed.cloudflare.com/__down?bytes=" + $dlBytes) ("https://proof.ovh.net/files/" + ($dlBytes/1000000) + "Mb.dat")')
-    psLines.Push('  if ($r) { Write-Host ("  {0:N0} Mbps  ({1:N1} s, {2})" -f ($r.Bytes*8/1000000/$r.Secs), $r.Secs, $r.Src) -ForegroundColor Green }')
-    psLines.Push('  else { Write-Host "  full download failed" -ForegroundColor DarkYellow }')
-    psLines.Push('}')
-    psLines.Push('')
-    psLines.Push('function Test-Upload([long]$bytes) {')
-    psLines.Push('  $data = New-Object byte[] $bytes')
-    psLines.Push('  $sw = [System.Diagnostics.Stopwatch]::StartNew()')
-    psLines.Push('  try { $null = $wc.UploadData("https://speed.cloudflare.com/__up", "POST", $data); return @{ Secs = $sw.Elapsed.TotalSeconds; Src = "Cloudflare" } }')
-    psLines.Push('  catch {')
-    psLines.Push('    try {')
-    psLines.Push('      $sw.Restart()')
-    psLines.Push('      $null = Invoke-WebRequest -Uri "https://httpbin.org/post" -Method Post -Body $data -UserAgent $ua -TimeoutSec 90')
-    psLines.Push('      return @{ Secs = $sw.Elapsed.TotalSeconds; Src = "httpbin" }')
-    psLines.Push('    } catch { Write-Host ("  upload error: " + $_.Exception.Message) -ForegroundColor DarkRed; return $null }')
-    psLines.Push('  }')
-    psLines.Push('}')
-    psLines.Push('Write-Host "`nUpload probe (2 MB)..." -ForegroundColor Cyan')
-    psLines.Push('$up = Test-Upload 2000000')
-    psLines.Push('if (-not $up) { Write-Host "  upload failed on all endpoints" -ForegroundColor DarkYellow }')
-    psLines.Push('else {')
-    psLines.Push('  Write-Host ("  probe: {0:N0} Mbps" -f (2000000*8/1000000/$up.Secs))')
-    psLines.Push('  $upBytes = if ($up.Secs -le 2) { 25000000 } elseif ($up.Secs -le 6) { 10000000 } else { 4000000 }')
-    psLines.Push('  Write-Host ("Upload test ({0:N0} MB)..." -f ($upBytes/1000000)) -ForegroundColor Cyan')
-    psLines.Push('  $r = Test-Upload $upBytes')
-    psLines.Push('  if ($r) { Write-Host ("  {0:N0} Mbps  ({1:N1} s, {2})" -f ($upBytes*8/1000000/$r.Secs), $r.Secs, $r.Src) -ForegroundColor Green }')
-    psLines.Push('  else { Write-Host "  full upload failed" -ForegroundColor DarkYellow }')
-    psLines.Push('}')
-    psLines.Push('')
-    psLines.Push('Write-Host "`nDone." -ForegroundColor Cyan')
+    psLines := PsScript("speed-test")
     tmpPs := PsWrite(psLines, "speedtest")
     RunTempPsVisible(tmpPs, "", true, "Internet Speed Test")  ; -NoExit: window stays open even on crash
 }
 
 ; ============================================================
 ; PS-BASED INFO TOOLS
-; One recipe, many tools: build a small PowerShell script in an
-; array, run it hidden in the background (PsShowAsync), show the text in the
-; themed output console via ShowText(). Nothing is written to
-; disk except the temp .ps1 (auto-deleted after the run).
-;
-; Quoting cheat-sheet for the psLines below (see also STEP1-NOTES):
-;   - PS double quotes " sit happily inside AHK '...' strings
-;   - PS single quotes ' must be DOUBLED inside AHK '...' — better:
-;     put the quote character in a variable (sq := "'") and
-;     concatenate, like RunTempPsVisible does. Never stack '''.
-;   - temp scripts are written with a BOM, so non-ASCII values (adapter
-;     names, paths) survive; PsQuote() them. Keep script TEXT itself ASCII.
+; One recipe, many tools: the PowerShell lives in ps\<name>.ps1 (plain files
+; you can open, edit and test on their own). PsScript("name", Map(...)) loads
+; one, prefixing a `$Var = '<quoted value>'` line per Map entry, so values
+; (adapter names, URLs, paths) never need hand-quoting. PsShowAsync() runs
+; it hidden in the background and shows the text in the themed console.
+; Rules for ps\*.ps1: ASCII only (CI checks it); list injected variables
+; in the header comment; the temp copy Toolbox runs gets a BOM, so
+; non-ASCII VALUES are safe.
 ; ============================================================
 
 ; --- Show DNS cache (which names did this PC resolve recently?) ---
 NetDnsCache() {
-    psLines := []
-    psLines.Push('$c = Get-DnsClientCache -ErrorAction SilentlyContinue')
-    psLines.Push('if (-not $c) { Write-Host "DNS cache is empty."; exit }')
-    psLines.Push('$c | Sort-Object Entry | Select-Object Entry, Data, Type, TimeToLive |')
-    psLines.Push('    Format-Table -AutoSize | Out-String -Width 160')
-    psLines.Push('Write-Host ""')
-    psLines.Push('Write-Host ("{0} entrie(s) in the DNS cache." -f ($c | Measure-Object).Count)')
+    psLines := PsScript("dns-cache")
     PsShowAsync(psLines, "dnscache", "DNS Cache")
 }
 
@@ -672,64 +538,25 @@ NetWifiNetworks() {
 NetWifiPasswords() {
     if !RequireAdmin("Wi-Fi profiles & passwords")
         return
-    psLines := []
-    ; Locale-proof profile names: every profile line is 4+ spaces
-    ; indented and ends in " : <NAME>", whatever the label language is.
-    psLines.Push('$names = @()')
-    psLines.Push('foreach ($l in (netsh wlan show profiles)) {')
-    psLines.Push('  if ($l -match "^\s{4,}.*\s:\s(.+?)\s*$") { $names += $Matches[1] }')
-    psLines.Push('}')
-    psLines.Push('$names = $names | Select-Object -Unique')
-    psLines.Push('if (-not $names) { Write-Host "No Wi-Fi profiles found."; exit }')
-    psLines.Push('foreach ($n in $names) {')
-    psLines.Push('  Write-Host ("PROFILE: " + $n)')
-    psLines.Push('  $detail = netsh wlan show profile name="$n" key=clear')
-    psLines.Push('  $key = ""')
-    psLines.Push('  foreach ($d in $detail) {')
-    psLines.Push('    if ($d -match "Key Content\s*:\s*(.+?)\s*$") { $key = $Matches[1] }')
-    psLines.Push('  }')
-    psLines.Push('  if ($key) { Write-Host ("  password: " + $key) }')
-    psLines.Push('  else { $detail | ForEach-Object { Write-Host ("  " + $_) } }')
-    psLines.Push('  Write-Host ""')
-    psLines.Push('}')
+    psLines := PsScript("wifi-passwords")
     PsShowAsync(psLines, "wifipw", "Wi-Fi Profiles & Passwords")
 }
 
 ; --- Show TCP ports that are listening + the process that owns them ---
 NetListeningPorts() {
-    psLines := []
-    psLines.Push('$rows = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {')
-    psLines.Push('  $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue')
-    psLines.Push('  [PSCustomObject]@{ Port = $_.LocalPort; Address = $_.LocalAddress; PID = $_.OwningProcess;')
-    psLines.Push('                   Process = $(if ($p) { $p.ProcessName } else { "?" }) }')
-    psLines.Push('}')
-    psLines.Push('$rows | Sort-Object Port, Address | Format-Table -AutoSize | Out-String -Width 120')
-    psLines.Push('Write-Host ""')
-    psLines.Push('Write-Host "Tip: system services may show as ? unless Toolbox runs as admin."')
+    psLines := PsScript("listening-ports")
     PsShowAsync(psLines, "ports", "Listening Ports (TCP)")
 }
 
 ; --- Show folders this PC shares on the network (SMB) ---
 NetSmbShares() {
-    psLines := []
-    psLines.Push('$s = Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "IPC$" }')
-    psLines.Push('if (-not $s) {')
-    psLines.Push('  Write-Host "No shared folders found (or access denied - run Toolbox as admin)."')
-    psLines.Push('  exit')
-    psLines.Push('}')
-    psLines.Push('$s | Select-Object Name, Path, Description | Format-Table -AutoSize | Out-String -Width 200')
+    psLines := PsScript("smb-shares")
     PsShowAsync(psLines, "smb", "Shared Folders (SMB)")
 }
 
 ; --- Show public IP / ISP and copy the IP to the clipboard ---
 NetPublicIp() {
-    psLines := []
-    psLines.Push('try {')
-    psLines.Push('  $m = Invoke-RestMethod "https://ipinfo.io/json" -TimeoutSec 8')
-    psLines.Push('  Write-Host ("IP:      {0}" -f $m.ip)')
-    psLines.Push('  Write-Host ("ISP:     {0}" -f $m.org)')
-    psLines.Push('  Write-Host ("City:    {0}, {1}, {2}" -f $m.city, $m.region, $m.country)')
-    psLines.Push('} catch { Write-Host ("Lookup failed: " + $_.Exception.Message) }')
+    psLines := PsScript("public-ip")
     Done(output, *) {
         if RegExMatch(output, "IP:\s+(\S+)", &m) {
             A_Clipboard := Trim(m[1])
@@ -753,20 +580,7 @@ NetTestWebsite() {
         url := "https://" url
     ; Quote chars as data — see the cheat-sheet above
     sq := "'"
-    psLines := []
-    psLines.Push('$u = ' sq StrReplace(url, sq, sq sq) sq)
-    psLines.Push('$sw = [System.Diagnostics.Stopwatch]::StartNew()')
-    psLines.Push('try {')
-    psLines.Push('  $r = Invoke-WebRequest -Uri $u -Method GET -UseBasicParsing -TimeoutSec 15')
-    psLines.Push('  $sw.Stop()')
-    psLines.Push('  Write-Host ("{0} -> HTTP {1} {2}  ({3:N0} ms)" -f $u, [int]$r.StatusCode, $r.StatusDescription, $sw.Elapsed.TotalMilliseconds)')
-    psLines.Push('} catch {')
-    psLines.Push('  $sw.Stop()')
-    psLines.Push('  $code = $null')
-    psLines.Push('  try { $code = [int]$_.Exception.Response.StatusCode } catch {}')
-    psLines.Push('  if ($code) { Write-Host ("{0} -> HTTP {1}  ({2:N0} ms)" -f $u, $code, $sw.Elapsed.TotalMilliseconds) }')
-    psLines.Push('  else { Write-Host ("{0} -> FAILED: {1}" -f $u, $_.Exception.Message) }')
-    psLines.Push('}')
+    psLines := PsScript("website-test", Map("Url", url))
     PsShowAsync(psLines, "webtest", "Website Test")
 }
 

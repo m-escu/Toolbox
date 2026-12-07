@@ -271,7 +271,7 @@ WriteTempPs(name, content) {
 }
 
 ; The standard pattern for all the "show me info" tools:
-;   1. build an array of PowerShell lines   psLines := [] / psLines.Push('...')
+;   1. load the script from ps\<name>.ps1      psLines := PsScript("name", Map("Var", value))
 ;   2. run it in the background + display   PsShowAsync(psLines, "name", "Title")
 ; PsCapture is the blocking variant (returns the output) for callers that
 ; need the result right away. Temp file names are unique (PsWrite), so two
@@ -289,10 +289,10 @@ PsCapture(psLines, name := "ps") {
 PsWrite(psLines, name := "ps") {
     static runCount := 0
     runCount += 1
-    psScript := ""
+    body := ""   ; not "psScript": that is the name of the PsScript() function
     for , line in psLines
-        psScript .= line "`n"
-    return WriteTempPs("toolbox_" name runCount ".ps1", psScript)
+        body .= line "`n"
+    return WriteTempPs("toolbox_" name runCount ".ps1", body)
 }
 
 ; Quote a value as a PowerShell single-quoted literal ('it''s' style) —
@@ -300,6 +300,46 @@ PsWrite(psLines, name := "ps") {
 PsQuote(s) {
     sq := "'"
     return sq StrReplace(s, sq, sq sq) sq
+}
+
+; ---- PowerShell lives in ps\<name>.ps1 ----
+; Folder holding the scripts. Next to Toolbox.ahk / Toolbox.exe (the release
+; zip ships it like icons\); the smoke test points it at ..\ps.
+global PS_DIR := A_ScriptDir "\ps"
+
+; Load ps\<name>.ps1 and return its lines, ready for PsCapture / PsShowAsync /
+; PsWrite. vars (optional Map) becomes one `$Name = <value>` line per entry
+; ABOVE the script: Integer -> bare number, Array -> @('a', 'b'), anything
+; else -> a single-quoted literal (PsQuote), so no value is ever hand-quoted
+; and nothing travels on a command line. Data is injected into the TEMP copy
+; that PsWrite makes (BOM, see WriteTempPs) — never put it in the repo file.
+PsScript(name, vars := "") {
+    path := PS_DIR "\" name ".ps1"
+    if !FileExist(path)
+        throw Error("PowerShell script missing: " path "`nThe ps folder must sit next to Toolbox.")
+    lines := []
+    if IsObject(vars) {
+        for k, v in vars {
+            if !RegExMatch(k, "^\w+$")
+                throw Error("bad PowerShell variable name: " k)
+            lines.Push("$" k " = " PsValue(v))
+        }
+    }
+    for , line in StrSplit(FileRead(path, "UTF-8"), "`n", "`r")
+        lines.Push(line)
+    return lines
+}
+
+PsValue(v) {
+    if v is Integer
+        return String(v)
+    if v is Array {
+        parts := ""
+        for , item in v
+            parts .= (parts = "" ? "" : ", ") PsValue(item)
+        return "@(" parts ")"
+    }
+    return PsQuote(String(v))
 }
 
 ; Remove leftover toolbox_* temp files from previous runs

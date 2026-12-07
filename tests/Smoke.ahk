@@ -21,6 +21,7 @@
 #Include ..\lib\MenuEditor.ahk
 #Include ..\lib\Menu.ahk
 
+PS_DIR := A_ScriptDir "\..\ps"   ; tests run from tests\, the scripts live one level up
 outFile := A_ScriptDir "\smoke-results.txt"
 Try FileDelete(outFile)
 fails := 0
@@ -386,6 +387,40 @@ RunTests6() {
     TbAssert("temp ps script keeps non-ASCII (BOM)", out = "8")
 }
 
+; ps\*.ps1 loader: variable injection, quoting, missing file, no dangling names
+RunTests7() {
+    lines := PsScript("expand-zip", Map("Zip", "C:\a b\it's.zip", "Dest", "D:\x"))
+    ; (a Map iterates in key order, so check the injected lines as a set)
+    head := "`n" lines[1] "`n" lines[2] "`n"
+    TbAssert("psscript quotes strings", InStr(head, "`n$Zip = 'C:\a b\it''s.zip'`n") && InStr(head, "`n$Dest = 'D:\x'`n"))
+    TbAssert("psscript keeps script body", InStr(lines[lines.Length - 1] lines[lines.Length], "Expand-Archive"))
+    pv := PsScript("port-check", Map("Targets", ["h1:80", "h2:443"], "N", 5))
+    head := "`n" pv[1] "`n" pv[2] "`n"
+    TbAssert("psscript array + integer", InStr(head, "`n$Targets = @('h1:80', 'h2:443')`n") && InStr(head, "`n$N = 5`n"))
+    threw := false
+    try PsScript("no-such-script")
+    catch
+        threw := true
+    TbAssert("psscript missing file throws", threw)
+    threw := false
+    try PsScript("expand-zip", Map("bad name", 1))
+    catch
+        threw := true
+    TbAssert("psscript bad var name throws", threw)
+    ; every PsScript("x") used in lib\ must exist in ps\
+    missing := ""
+    Loop Files A_ScriptDir "\..\lib\*.ahk" {
+        src := FileRead(A_LoopFilePath, "UTF-8")
+        pos := 1
+        while pos := RegExMatch(src, 'm)^[^;\r\n]*?PsScript\("([\w-]+)"', &m, pos) {  ; skip comment lines
+            if !FileExist(PS_DIR "\" m[1] ".ps1")
+                missing .= m[1] " "
+            pos += StrLen(m[0])
+        }
+    }
+    TbAssert("all referenced ps scripts exist: " missing, missing = "")
+}
+
 ; An exception inside a test group is a FAIL line, never an error dialog
 ; (a dialog would block CI until the job timeout, and pops up locally).
 RunGroup(fn) {
@@ -402,5 +437,6 @@ RunGroup(RunTests3)
 RunGroup(RunTests4)
 RunGroup(RunTests5)
 RunGroup(RunTests6)
+RunGroup(RunTests7)
 FileAppend(fails = 0 ? "ALL OK" : fails " FAILURES", outFile)
 ExitApp()
